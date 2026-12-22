@@ -29,4 +29,10 @@ export const MEMBER_TYPES = {
 };
 
 export const COLORS = ['#FFC857', '#8EC9F5', '#CDBCF7', '#F7B5A6', '#A6E3E0', '#F3B6DA'];
+// Sally, the WhatsApp shopping-list bot. The number is not from Sally's own site:
+// if the chat that opens isn't Sally, change it here.
+export const SALLY_PHONE = '972559181319';
+/** Opens the chat with the items already typed, one per line. She still presses send. */
+export const sallyLink = (titles) => `https://wa.me/${SALLY_PHONE}?text=${encodeURIComponent(titles.join('\n'))}`;
+
 export const HOME = 'home'; // the area id for household tasks

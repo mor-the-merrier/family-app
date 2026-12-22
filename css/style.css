@@ -60,7 +60,7 @@ dialog { border: 0; padding: 0; width: min(100%, 520px); max-width: none; max-he
 dialog::backdrop { background: rgb(12 19 17 / .55); }
 dialog form { display: flex; flex-direction: column; gap: 14px; padding: 22px 20px; }
 dialog label { display: flex; flex-direction: column; gap: 6px; font-size: 16px; font-weight: 500; min-width: 0; }
-dialog input:not([type=radio]), dialog select { width: 100%; min-width: 0; height: 52px; border: 1px solid #8CA39C; border-radius: 16px; padding: 0 14px; background: #fff; font-weight: 400; font-size: 17px; }
+dialog input:not([type=radio], [type=checkbox]), dialog select { width: 100%; min-width: 0; height: 52px; border: 1px solid #8CA39C; border-radius: 16px; padding: 0 14px; background: #fff; font-weight: 400; font-size: 17px; }
 dialog input[type=file] { padding: 11px; }
 fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 dialog .pick { flex-direction: row; align-items: center; gap: 12px; min-height: 58px; padding: 0 16px; border-radius: 18px; font-size: 18px; }
@@ -104,9 +104,14 @@ dialog .colors label { width: 48px; height: 48px; border-radius: 16px; align-ite
 .night-hours .side.next { background: #4A3612 !important; }
 .night-hours :is(.chip, .people b:not(.add), .pick) { color: #0C1311; }
 .night-hours :is(.chip, .people b:not(.add)) { filter: brightness(.75); }
-.night-hours :is(.quick input, .quick select, dialog input:not([type=radio]), dialog select) { background: #1A2522; border-color: #5E6B52; }
+.night-hours :is(.quick input, .quick select, dialog input:not([type=radio], [type=checkbox]), dialog select) { background: #1A2522; border-color: #5E6B52; }
 .night-hours :is(.error, .danger) { color: #F09A8C; }
 .night-hours #toast { background: #2A3733; }
 
 .share { align-self: center; padding: 0 18px; border: 1px solid #8CA39C; border-radius: 16px; font-size: 16px; font-weight: 500; }
 :disabled { opacity: .6; }
+
+.sally { display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 14px; background: var(--ground); font-size: 15px; font-weight: 600; flex: none; }
+.card > .quiet { width: 100%; font-size: 16px; }
+dialog .check { flex-direction: row; align-items: center; gap: 12px; min-height: 48px; font-size: 18px; font-weight: 400; overflow-wrap: anywhere; }
+dialog .check input { width: 26px; height: 26px; margin: 0; flex: none; accent-color: var(--green); }

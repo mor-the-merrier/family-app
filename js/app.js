@@ -1,4 +1,4 @@
-import { ACTIONS, COLORS, HOME, MEMBER_TYPES } from './types.js';
+import { ACTIONS, COLORS, HOME, MEMBER_TYPES, sallyLink } from './types.js';
 import { Store, addDays, dayOf, isNight } from './store.js';
 import { Cloud, firebaseAdapter, parseInvite } from './cloud.js';
 
@@ -80,8 +80,10 @@ function buyCard(area) {
   const list = store.toBuy(area === HOME ? undefined : area);
   return `<section class="card"><h2>לקנות</h2>${list.map((t) => listRow(t, {
     box: `<input type="checkbox" data-act="bought" data-id="${t.id}" aria-label="${esc(t.title)}, נקנה">`,
-    chip: area === HOME && t.area !== HOME ? areaChip(t.area) : '',
-  })).join('')}${quickAdd('buy', area)}</section>`;
+    note: t.sentAt ? 'הועבר לסאלי' : '',
+    chip: `${area === HOME && t.area !== HOME ? areaChip(t.area) : ''}${t.sentAt ? '' : `<a class="sally" href="${esc(sallyLink([t.title]))}" target="_blank" rel="noopener" data-act="sally" data-id="${t.id}" aria-label="העברת ${esc(t.title)} לסאלי">לסאלי</a>`}`,
+  })).join('')}${quickAdd('buy', area)}
+    ${list.filter((t) => !t.sentAt).length > 1 ? `<button class="quiet" data-act="sally-many" data-area="${area}">העברת כמה פריטים לסאלי</button>` : ''}</section>`;
 }
 
 function bagCard(memberId) {
@@ -372,10 +374,35 @@ function itemForm(t) {
       ${bag ? field('מתי', select('daily', [['1', 'כל יום'], ['', 'פעם אחת']], t.daily ? '1' : '')) + field('ליום מסוים (רק לפעם אחת)', input('due', 'date', t.due)) : ''}`,
     save: (v) => {
       if (!v.title.trim()) throw new Error('חסר תיאור');
-      store.updateTask(t.id, { title: v.title.trim(), ...(bag ? { daily: !!v.daily, due: v.daily ? null : v.due || null } : {}) });
+      store.updateTask(t.id, { title: v.title.trim(), ...(bag || v.title.trim() === t.title ? {} : { sentAt: null }), ...(bag ? { daily: !!v.daily, due: v.daily ? null : v.due || null } : {}) });
     },
     remove: () => store.remove('tasks', t.id),
   });
+}
+
+/** WhatsApp doesn't report back, so this marks what was handed over, with an undo. */
+function markSent(ids) {
+  for (const id of ids) store.updateTask(id, { sentAt: Date.now() });
+  toast('סומן כהועבר לסאלי', () => { for (const id of ids) store.updateTask(id, { sentAt: null }); });
+}
+
+function sallyForm(area) {
+  const list = store.toBuy(area === HOME ? undefined : area).filter((t) => !t.sentAt);
+  dialog.innerHTML = `<form><h2>מה להעביר לסאלי?</h2>
+    <fieldset><legend class="sr">פריטים</legend>${list.map((t) => `<label class="check"><input type="checkbox" value="${t.id}">${esc(t.title)}</label>`).join('')}</fieldset>
+    <p class="error" role="alert"></p>
+    <button class="primary">פתיחת וואטסאפ</button><button type="button" class="quiet" data-close>ביטול</button></form>`;
+  const form = dialog.querySelector('form');
+  form.querySelector('[data-close]').onclick = () => dialog.close();
+  form.onsubmit = (ev) => {
+    ev.preventDefault();
+    const ids = [...form.querySelectorAll(':checked')].map((el) => el.value);
+    if (!ids.length) { form.querySelector('.error').textContent = 'לא נבחרו פריטים'; return; }
+    window.open(sallyLink(list.filter((t) => ids.includes(t.id)).map((t) => t.title)), '_blank', 'noopener');
+    dialog.close();
+    markSent(ids);
+  };
+  dialog.showModal();
 }
 
 function momentForm(memberId, kind, from = {}) {
@@ -551,6 +578,8 @@ view.addEventListener('click', (ev) => {
   if (act === 'edit-item') itemForm(store.state.tasks[id]);
   if (act === 'again') momentForm(memberId, 'medicine', store.state.events[id]);
   if (act === 'pack') store.togglePacked(id);
+  if (act === 'sally') setTimeout(() => markSent([id])); // after the link has opened
+  if (act === 'sally-many') sallyForm(area);
   if (act === 'bought') {
     store.updateTask(id, { doneAt: Date.now() });
     toast('סומן כנקנה', () => store.updateTask(id, { doneAt: null }));

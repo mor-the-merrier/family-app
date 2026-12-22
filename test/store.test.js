@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Store, addDays, bagDay, dayOf, isNight } from '../js/store.js';
-import { ACTIONS, MEMBER_TYPES } from '../js/types.js';
+import { ACTIONS, MEMBER_TYPES, sallyLink } from '../js/types.js';
 
 const MIN = 60_000;
 function setup() {
@@ -149,4 +149,9 @@ test('things to buy are collected for the whole house and stay out of the tasks'
 test('night is from 20:00 until 08:00', () => {
   const at = (h, m) => isNight(new Date(2026, 11, 22, h, m));
   assert.deepEqual([at(19, 59), at(20, 0), at(3, 0), at(7, 59), at(8, 0)], [false, true, true, true, false]);
+});
+
+test('the Sally link carries the items, one per line', () => {
+  const url = new URL(sallyLink(['טיטולים', 'חלב & דבש']));
+  assert.equal(url.searchParams.get('text'), 'טיטולים\nחלב & דבש');
 });
