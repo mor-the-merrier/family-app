@@ -1,0 +1,3 @@
+node_modules/
+# Backups hold the family's data: never commit them
+family-*.json

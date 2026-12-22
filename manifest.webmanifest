@@ -1,0 +1,11 @@
+{
+  "name": "המשפחה",
+  "short_name": "המשפחה",
+  "lang": "he",
+  "dir": "rtl",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#EDF3F1",
+  "theme_color": "#EDF3F1",
+  "icons": [{ "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
