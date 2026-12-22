@@ -515,6 +515,7 @@ window.koalas = {
     }
     if (result.ok) {
       lastUndo = result.undo || null;
+      stayInDay = false;
       location.hash = `#/member/${result.memberId}`; // what will be on the screen when it is opened
     }
     return { ok: result.ok, text: result.text, canUndo: !!lastUndo, say: result.asked || !isNight(Date.now()) };
