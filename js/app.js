@@ -463,7 +463,7 @@ function shareDialog() {
       if (button.dataset.sure) { cloud.leave(); dialog.close(); render(); } else { button.dataset.sure = '1'; button.textContent = 'להפסיק? לחיצה נוספת לאישור'; }
     }
     if (what === 'send') {
-      if (navigator.share) navigator.share({ title: 'המשפחה', url: inviteLink() }).catch(() => {});
+      if (navigator.share) navigator.share({ title: 'הקואלות', url: inviteLink() }).catch(() => {});
       else navigator.clipboard.writeText(inviteLink()).then(() => { button.textContent = 'הקישור הועתק'; });
     }
     if (what === 'join') {
