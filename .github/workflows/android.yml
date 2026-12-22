@@ -1,0 +1,73 @@
+# Builds the Android app and publishes it as a release:
+# https://github.com/mor-the-merrier/family-app/releases/latest/download/koalas.apk
+name: Android app
+
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Wake phrase model
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o model.zip https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
+          unzip -q model.zip
+          mkdir -p "$GITHUB_WORKSPACE/android/app/src/main/assets"
+          mv vosk-model-small-en-us-0.15 "$GITHUB_WORKSPACE/android/app/src/main/assets/model-en-us"
+          echo vosk-model-small-en-us-0.15 > "$GITHUB_WORKSPACE/android/app/src/main/assets/model-en-us/uuid"
+
+      - name: Signing key
+        id: key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/koalas.p12"
+            echo "found=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::The ANDROID_KEYSTORE secret is missing, so this build is only a test and isn't published"
+          fi
+
+      - name: Build
+        working-directory: android
+        env:
+          KEYSTORE_FILE: ${{ runner.temp }}/koalas.p12
+          KEYSTORE_PASSWORD: koalas-family # useless without the file, which is the secret
+        run: |
+          set -o pipefail
+          gradle assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log || {
+            grep -E '^e: |error:|What went wrong|^> |Could not' build.log | head -30 | sed 's/^/::error::/'
+            exit 1
+          }
+
+      - name: Publish
+        if: steps.key.outputs.found == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk koalas.apk
+          gh release create "android-$GITHUB_RUN_NUMBER" koalas.apk --title "הקואלות לאנדרואיד 1.$GITHUB_RUN_NUMBER" --notes "קובץ ההתקנה: koalas.apk"

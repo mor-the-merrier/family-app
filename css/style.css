@@ -128,3 +128,6 @@ dialog .check small { display: block; font-size: 14px; color: var(--muted); }
 .voice.listening h2::before { content: ''; display: block; width: 72px; height: 72px; margin: 4px auto 16px; border-radius: 50%; background: var(--green); animation: hear 1.4s ease-in-out infinite; }
 @keyframes hear { 50% { transform: scale(.78); } }
 @media (prefers-reduced-motion: reduce) { .voice.listening h2::before { animation: none; } }
+
+details pre { white-space: pre-wrap; font: 400 13px/1.5 monospace; max-height: 40dvh; overflow: auto; }
+summary { min-height: 44px; display: flex; align-items: center; color: var(--muted); }

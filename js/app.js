@@ -1,7 +1,7 @@
 import { ACTIONS, COLORS, HOME, MEMBER_TYPES, sallyLink } from './types.js';
 import { Store, addDays, dayOf, isNight } from './store.js';
 import { Cloud, firebaseAdapter, parseInvite } from './cloud.js';
-import { EXAMPLES, listen, runCommand, understandAny } from './voice.js';
+import { EXAMPLES, answer, listen, runCommand } from './voice.js';
 
 const store = new Store({ storage: window.localStorage });
 const cloud = new Cloud(store, firebaseAdapter(), { storage: window.localStorage, onStatus: cloudChanged });
@@ -135,6 +135,7 @@ function homeScreen() {
     ${taskCard('מה יש היום', today, (t) => t.area)}
     ${members.length && !today.length ? '<section class="card"><h2>מה יש היום</h2><p>אין משימות או תורים להיום.</p></section>' : ''}
     <a class="house" href="#/home"><span><b>הבית</b>${homeOpen === 1 ? 'משימה פתוחה אחת' : `${homeOpen} משימות פתוחות`}</span></a>
+    ${android ? `<button class="share" data-act="listening">${listeningText()}</button>` : ''}
     <button class="share" data-act="share">${shareText()}</button>
     <div class="tools"><button data-act="export">שמירת גיבוי</button><button data-act="import">טעינת גיבוי</button></div>
   </div>`;
@@ -270,6 +271,7 @@ function hours(ms) {
 }
 
 function tick() {
+  if (document.hidden) return; // drawn again when it is shown
   if (isNight(Date.now()) !== wasNight) { render(); return; } // 20:00 or 08:00 just passed
   for (const el of document.querySelectorAll('[data-live]')) {
     const ms = Date.now() - Number(el.dataset.start);
@@ -425,6 +427,7 @@ const VOICE_ERRORS = {
   'not-allowed': 'אין גישה למיקרופון. מאשרים בהגדרות האתר בכרום (הסמל ליד הכתובת) ומנסים שוב.',
   'no-speech': 'לא שמעתי כלום.',
   network: 'זיהוי הדיבור צריך אינטרנט.',
+  language: 'זיהוי הדיבור בטלפון לא תומך בעברית.',
   unsupported: 'הדפדפן הזה לא תומך בזיהוי דיבור. בכרום זה עובד.',
 };
 
@@ -446,10 +449,7 @@ function voiceDialog() {
     $('sides').hidden = !waiting;
     dialog.querySelector('form').classList.toggle('listening', !again);
   };
-  const act = (command, heard) => {
-    // Answering "which side?" with only a side completes the earlier command.
-    const full = waiting && command.action === 'start' && command.side ? { ...waiting, side: command.side } : command;
-    const result = runCommand(store, full);
+  const act = (result, heard) => {
     if (result.needSide) {
       waiting = result.command;
       start('מאיזה צד?', heard);
@@ -467,7 +467,7 @@ function voiceDialog() {
     show(title, heard, false);
     stopListening = listen({
       onPartial: (text) => { $('heard').textContent = text; },
-      onResult: (guesses) => act(understandAny(guesses, store.members()), guesses[0]),
+      onResult: (guesses) => act(answer(store, guesses, waiting), guesses[0]),
       onError: (code) => show(VOICE_ERRORS[code] || 'זיהוי הדיבור לא הצליח.', '', code !== 'unsupported'),
     });
   };
@@ -478,7 +478,7 @@ function voiceDialog() {
     if (!button) return;
     if ('close' in button.dataset) dialog.close();
     if ('again' in button.dataset) { waiting = null; start(); }
-    if (button.dataset.say) { stopListening(); act({ action: 'start', kind: 'feeding', side: button.dataset.say, ago: 0 }, ''); }
+    if (button.dataset.say) { stopListening(); act(runCommand(store, { ...waiting, side: button.dataset.say }), ''); }
   };
   dialog.addEventListener('close', () => stopListening(), { once: true });
   if (!dialog.open) dialog.showModal();
@@ -494,6 +494,63 @@ function speak(text) {
   u.voice = voice;
   u.lang = voice.lang;
   speechSynthesis.speak(u);
+}
+
+// ---------- the Android app ----------
+
+const android = window.KoalasAndroid || null;
+let pendingCommand = null; // { command, at }: waiting to hear a side
+let lastUndo = null;
+
+/** Called by the Android app, also with the screen off. Commands heard there run here. */
+window.koalas = {
+  command(guesses) {
+    cloud.start();
+    const waiting = pendingCommand && Date.now() - pendingCommand.at < 30000 ? pendingCommand.command : null;
+    pendingCommand = null;
+    const result = answer(store, guesses, waiting);
+    if (result.needSide) {
+      pendingCommand = { command: result.command, at: Date.now() };
+      return { needSide: true, text: 'מאיזה צד?' };
+    }
+    if (result.ok) {
+      lastUndo = result.undo || null;
+      location.hash = `#/member/${result.memberId}`; // what will be on the screen when it is opened
+    }
+    return { ok: result.ok, text: result.text, canUndo: !!lastUndo, say: result.asked || !isNight(Date.now()) };
+  },
+  undo() {
+    if (!lastUndo) return { text: 'אין מה לבטל' };
+    lastUndo();
+    lastUndo = null;
+    return { text: 'הפקודה האחרונה בוטלה' };
+  },
+  androidChanged() {
+    const button = document.querySelector('[data-act=listening]');
+    if (button) button.textContent = listeningText();
+    const now = dialog.open && dialog.querySelector('[data-listening-state]');
+    if (now) now.textContent = JSON.parse(android.status()).state;
+  },
+};
+
+const listeningText = () => (JSON.parse(android.status()).mode === 'off' ? 'הקשבה קולית: כבויה' : 'הקשבה קולית: פעילה');
+
+function listeningDialog() {
+  const s = JSON.parse(android.status());
+  const modes = [['off', 'כבויה'], ['charging', 'רק כשהטלפון בטעינה'], ['always', 'תמיד']];
+  const hours = s.battery.minutes / 60;
+  dialog.innerHTML = `<form><h2>הקשבה קולית</h2>
+    <p>אומרים "${esc(s.wake)}", מחכים לצפצוף, ואז את הפקודה. עובד גם כשהטלפון נעול.</p>
+    <fieldset><legend class="sr">מתי להקשיב</legend>${modes.map(([id, label]) => `<label class="check"><input type="radio" name="mode" value="${id}" ${id === s.mode ? 'checked' : ''}><span>${label}</span></label>`).join('')}</fieldset>
+    <p>מצב: <span data-listening-state>${esc(s.state)}</span></p>
+    ${s.mode !== 'off' && s.battery.minutes >= 30 ? `<p>סוללה מאז השינוי האחרון: ${s.battery.percent}% ב-${hours.toFixed(1)} שעות.</p>` : ''}
+    <details><summary>יומן, לבדיקת תקלות</summary><pre>${esc(s.diary)}</pre></details>
+    <button type="button" class="primary" data-close>סיום</button></form>`;
+  const form = dialog.querySelector('form');
+  form.onsubmit = (ev) => ev.preventDefault();
+  form.onchange = () => android.setMode(form.elements.mode.value);
+  form.querySelector('[data-close]').onclick = () => { dialog.close(); render(); };
+  if (!dialog.open) dialog.showModal();
 }
 
 /** The shortcut on the app's icon opens #/voice. */
@@ -552,7 +609,8 @@ function shareDialog() {
       if (button.dataset.sure) { cloud.leave(); dialog.close(); render(); } else { button.dataset.sure = '1'; button.textContent = 'להפסיק? לחיצה נוספת לאישור'; }
     }
     if (what === 'send') {
-      if (navigator.share) navigator.share({ title: 'הקואלות', url: inviteLink() }).catch(() => {});
+      if (android) android.share(inviteLink());
+      else if (navigator.share) navigator.share({ title: 'הקואלות', url: inviteLink() }).catch(() => {});
       else navigator.clipboard.writeText(inviteLink()).then(() => { button.textContent = 'הקישור הועתק'; });
     }
     if (what === 'join') {
@@ -642,9 +700,14 @@ function openInvite() {
 // ---------- backup ----------
 
 function exportBackup() {
+  const name = `family-${dayOf(Date.now())}.json`;
+  if (android) {
+    toast(android.save(name, store.exportJSON()) ? 'הגיבוי נשמר בתיקיית ההורדות' : 'הגיבוי לא נשמר');
+    return;
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([store.exportJSON()], { type: 'application/json' }));
-  a.download = `family-${dayOf(Date.now())}.json`;
+  a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
@@ -707,6 +770,7 @@ view.addEventListener('click', (ev) => {
     toast('סומן כבוצע', () => { if (next) store.remove('tasks', next.id); store.updateTask(id, { doneAt: null }); });
   }
   if (act === 'voice') voiceDialog();
+  if (act === 'listening') listeningDialog();
   if (act === 'share') shareDialog();
   if (act === 'export') exportBackup();
   if (act === 'import') importBackup();

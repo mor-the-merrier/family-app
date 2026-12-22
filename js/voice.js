@@ -172,10 +172,22 @@ export function runCommand(store, command) {
 }
 
 /**
+ * From what was heard to a result. `waiting` is a nursing command that was still missing a side:
+ * hearing only a side completes it.
+ */
+export function answer(store, guesses, waiting = null) {
+  const command = understandAny(guesses, store.members());
+  const full = waiting && command.action === 'start' && command.side ? { ...waiting, side: command.side } : command;
+  // An answer to a question is worth saying out loud even at night: it was asked for.
+  return { ...runCommand(store, full), asked: full.action === 'ask' };
+}
+
+/**
  * Listens to one sentence with the browser's recognizer (in Chrome, the audio goes to Google).
  * Returns a function that stops listening.
  */
 export function listen({ onPartial, onResult, onError }) {
+  if (window.KoalasAndroid) return listenOnAndroid({ onPartial, onResult, onError });
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!Recognition) { onError('unsupported'); return () => {}; }
   const r = new Recognition();
@@ -196,4 +208,22 @@ export function listen({ onPartial, onResult, onError }) {
   r.onend = () => (guesses ? finish(onResult, guesses) : finish(onError, 'no-speech'));
   try { r.start(); } catch (e) { finish(onError, 'failed'); }
   return () => { finished = true; r.abort(); };
+}
+
+/** Inside the Android app the phone's recognizer is used; it calls back through window.koalas. */
+function listenOnAndroid({ onPartial, onResult, onError }) {
+  let finished = false;
+  window.koalas.partly = (text) => { if (!finished) onPartial(text); };
+  window.koalas.heard = (guesses, error) => {
+    if (finished) return;
+    finished = true;
+    if (error) onError(error);
+    else onResult(guesses);
+  };
+  window.KoalasAndroid.listen();
+  return () => {
+    if (finished) return;
+    finished = true;
+    window.KoalasAndroid.stopListening();
+  };
 }
