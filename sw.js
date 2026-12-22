@@ -1,6 +1,6 @@
 // Opens the app offline. Network first, so a new version arrives on the next load.
-const CACHE = 'family-v3';
-const FILES = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/store.js', 'js/types.js', 'js/cloud.js', 'manifest.webmanifest', 'icons/icon-192.png'];
+const CACHE = 'family-v4';
+const FILES = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/store.js', 'js/types.js', 'js/cloud.js', 'manifest.webmanifest', 'icons/icon-round-192.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
