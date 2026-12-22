@@ -1,5 +1,5 @@
 // Opens the app offline. Network first, so a new version arrives on the next load.
-const CACHE = 'family-v7';
+const CACHE = 'family-v8';
 const FILES = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/store.js', 'js/types.js', 'js/cloud.js', 'js/voice.js', 'manifest.webmanifest', 'icons/icon-koalas-192.png'];
 
 self.addEventListener('install', (e) => {

@@ -244,6 +244,7 @@ let stayInDay = false; // she left the night screen: don't push her back into it
 let wasNight = isNight(Date.now());
 
 function render() {
+  sendTimers();
   wasNight = isNight(Date.now());
   if (!wasNight) stayInDay = false;
   const [, screen, id] = location.hash.split('/');
@@ -526,6 +527,14 @@ window.koalas = {
     lastUndo = null;
     return { text: 'הפקודה האחרונה בוטלה' };
   },
+  /** The buttons on the lock screen's timer. */
+  timer(what, memberId) {
+    const run = store.running(memberId);
+    if (run && what === 'stop') store.stopTimer(memberId);
+    if (run && what === 'switch' && run.side) store.startTimer(memberId, run.kind, run.side === 'right' ? 'left' : 'right');
+    cloud.start();
+    return {};
+  },
   androidChanged() {
     const button = document.querySelector('[data-act=listening]');
     if (button) button.textContent = listeningText();
@@ -533,6 +542,18 @@ window.koalas = {
     if (now) now.textContent = JSON.parse(android.status()).state;
   },
 };
+
+let shownTimers = null;
+
+/** Keeps the lock screen's timers the same as the running ones. */
+function sendTimers() {
+  if (!android || !android.timers) return; // an older version of the Android app
+  const list = JSON.stringify(store.members().map((m) => [m, store.running(m.id)]).filter(([, e]) => e)
+    .map(([m, e]) => ({ id: m.id, name: m.name, what: eventName(e), start: e.start, canSwitch: !!e.side })));
+  if (list === shownTimers) return;
+  shownTimers = list;
+  android.timers(list);
+}
 
 const listeningText = () => (JSON.parse(android.status()).mode === 'off' ? 'הקשבה קולית: כבויה' : 'הקשבה קולית: פעילה');
 

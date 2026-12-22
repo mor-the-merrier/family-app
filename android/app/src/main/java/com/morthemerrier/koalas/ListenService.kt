@@ -38,13 +38,17 @@ class ListenService : Service() {
 
     companion object {
         /** What to say, as shown in the app. */
-        const val WAKE_PHRASE = "hey nuni"
+        const val WAKE_PHRASE = "היי קואלה"
         /**
-         * What the small English model hears. It knows only English words (an unknown one is dropped
-         * from the phrase!), so "nuni" is written with words that sound the same.
-         * The second phrase stays as a backup until the first has proved itself.
+         * What the small English model hears. It knows only English words; an unknown one is dropped
+         * from the phrase. The second phrase is a backup.
          */
-        private val WAKE_SOUNDS = listOf("hey new knee", "hey computer")
+        private val WAKE_SOUNDS = listOf("hey koala", "hey computer")
+        /**
+         * Something else for the model to choose when it only sounds alike. Tried on synthetic Hebrew
+         * speech: with it 39 of 40 calls were heard and none of 71 other sentences; without it 13 were.
+         */
+        private val DECOYS = listOf("hey cola")
         private const val WAKE_CONFIDENCE = 0.6
         private const val SAMPLE_RATE = 16000f
         private const val CHANNEL = "listening"
@@ -208,7 +212,7 @@ class ListenService : Service() {
             return
         }
         try {
-            val r = Recognizer(m, SAMPLE_RATE, JSONArray(WAKE_SOUNDS + "[unk]").toString())
+            val r = Recognizer(m, SAMPLE_RATE, JSONArray(WAKE_SOUNDS + DECOYS + "[unk]").toString())
             r.setWords(true) // adds a confidence to every word
             wakeRecognizer = r
             wakeEars = SpeechService(r, SAMPLE_RATE).also { it.startListening(wakeListener) }

@@ -22,7 +22,7 @@ class Ears(private val context: Context) {
     private val limit = Runnable { finish(emptyList(), "timeout") }
 
     private companion object {
-        const val SILENCE = 2_000L // a pause this long ends the sentence; the recognizer may use its own value
+        const val SILENCE = 3_500L // a pause this long ends the sentence; the recognizer may use its own value
         const val STUCK = 10_000L // nothing at all heard for this long
         const val LIMIT = 60_000L // never keep the microphone open longer
     }

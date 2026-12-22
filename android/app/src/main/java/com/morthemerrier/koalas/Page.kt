@@ -191,6 +191,9 @@ object Page {
         }
 
         @JavascriptInterface
+        fun timers(list: String) = Timers.show(app, list)
+
+        @JavascriptInterface
         fun share(text: String) {
             main.post {
                 val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
