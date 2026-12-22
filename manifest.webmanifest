@@ -20,5 +20,21 @@
       "type": "image/png",
       "purpose": "any"
     }
-  ]
+  ],
+  "shortcuts": [
+    {
+      "name": "פקודה קולית",
+      "url": "./#/voice",
+      "icons": [
+        {
+          "src": "icons/icon-koalas-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ],
+  "launch_handler": {
+    "client_mode": "navigate-existing"
+  }
 }

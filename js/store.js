@@ -1,6 +1,6 @@
 /*
  * Data layer. No DOM here, so it can be tested with Node and later driven by voice:
- * "started nursing on the right" is just store.startTimer(babyId, 'feeding', 'right').
+ * "started nursing on the right" is just store.startTimer(babyId, 'feeding', 'right') (see voice.js).
  *
  * Every record is a separate object, and one Firestore document when sharing is on
  * (see cloud.js). Writes are reported through onWrite.
@@ -113,6 +113,20 @@ export class Store {
     this.save(ops);
   }
 
+  /** Runs a change to the log and returns a function that takes it back. */
+  withUndo(change) {
+    const before = { ...this.state.events };
+    change();
+    const after = { ...this.state.events };
+    return () => {
+      for (const id of new Set([...Object.keys(before), ...Object.keys(after)])) {
+        if (before[id] === after[id]) continue;
+        if (before[id]) this.put('events', before[id]);
+        else this.remove('events', id);
+      }
+    };
+  }
+
   // ---------- members ----------
 
   members() {
@@ -169,18 +183,18 @@ export class Store {
   }
 
   /** Only one timer runs per member: starting to nurse ends the sleep, and so on. */
-  startTimer(memberId, kind, side = null) {
-    this.stopTimer(memberId);
-    return this.put('events', { id: newId('e'), memberId, kind, side, note: '', start: this.now(), end: null });
+  startTimer(memberId, kind, side = null, at = this.now()) {
+    this.stopTimer(memberId, at);
+    return this.put('events', { id: newId('e'), memberId, kind, side, note: '', start: at, end: null });
   }
 
-  stopTimer(memberId) {
+  stopTimer(memberId, at = this.now()) {
     // Two phones without internet can each start one: the older ends where the newer began.
     const [e, ...older] = this.allRunning(memberId);
     if (!e) return null;
     let end = e.start;
     for (const o of older) { this.put('events', { ...o, end }); end = o.start; }
-    return this.put('events', { ...e, end: Math.max(e.start, this.now()) });
+    return this.put('events', { ...e, end: Math.max(e.start, at) });
   }
 
   /** Same button starts and stops. */

@@ -1,6 +1,7 @@
 import { ACTIONS, COLORS, HOME, MEMBER_TYPES, sallyLink } from './types.js';
 import { Store, addDays, dayOf, isNight } from './store.js';
 import { Cloud, firebaseAdapter, parseInvite } from './cloud.js';
+import { EXAMPLES, listen, runCommand, understandAny } from './voice.js';
 
 const store = new Store({ storage: window.localStorage });
 const cloud = new Cloud(store, firebaseAdapter(), { storage: window.localStorage, onStatus: cloudChanged });
@@ -46,6 +47,8 @@ function age(birthDate) {
 }
 
 const eventName = (e) => [ACTIONS[e.kind].label, e.side && ACTIONS[e.kind].sides[e.side], e.note, e.amount].filter(Boolean).join(', ');
+
+const MIC = '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
 
 // ---------- pieces ----------
 
@@ -215,7 +218,7 @@ function nightScreen(id) {
     ? [`${eventName(run)}, עכשיו`, live(run.start), `התחיל ב-${clock(run.start)}`]
     : fed ? ['מאז תחילת ההנקה האחרונה', live(fed.start, 'hours'), `${sides[fed.side]}, ${duration(fed.end - fed.start)}`]
       : ['עוד לא נרשמה הנקה', '', ''];
-  return `<div class="night"><div class="line"><span>${esc(m.name)}</span><button data-act="leave-night" data-id="${id}">יציאה</button></div>
+  return `<div class="night"><div class="line"><span>${esc(m.name)}</span><button data-act="voice">${MIC}פקודה קולית</button><button data-act="leave-night" data-id="${id}">יציאה</button></div>
     <div class="night-now"><h1>${title}</h1><strong>${big}</strong><p>${small}</p></div>
     <div class="grid">${Object.entries(sides).map(([side, label]) => `<button class="${on('feeding', side) ? 'on' : side === next ? 'next' : ''}" data-act="timer" data-kind="feeding" data-side="${side}" aria-pressed="${on('feeding', side)}"><b>${label}</b><span>${on('feeding', side) ? 'לסיום' : side === next ? 'הצד הבא' : ''}</span></button>`).join('')}</div>
     <button class="night-sleep ${on('sleep') ? 'on' : ''}" data-act="timer" data-kind="sleep" aria-pressed="${on('sleep')}">${on('sleep') ? 'התעוררות' : 'שינה'}</button></div>`;
@@ -414,6 +417,90 @@ function momentForm(memberId, kind, from = {}) {
       + (a.askAmount ? field(a.askAmount, input('amount', 'text', from.amount, 'maxlength="40" autocomplete="off"')) : '') + field('מתי', input('at', 'datetime-local', localInput(Date.now()), `required max="${localInput(Date.now())}"`)),
     save: (v) => store.logMoment(memberId, kind, { note: v.note.trim(), amount: (v.amount || '').trim(), at: new Date(v.at).getTime() }),
   });
+}
+
+// ---------- voice ----------
+
+const VOICE_ERRORS = {
+  'not-allowed': 'אין גישה למיקרופון. מאשרים בהגדרות האתר בכרום (הסמל ליד הכתובת) ומנסים שוב.',
+  'no-speech': 'לא שמעתי כלום.',
+  network: 'זיהוי הדיבור צריך אינטרנט.',
+  unsupported: 'הדפדפן הזה לא תומך בזיהוי דיבור. בכרום זה עובד.',
+};
+
+let stopListening = () => {};
+
+function voiceDialog() {
+  dialog.innerHTML = `<form class="voice"><h2 data-title></h2><p data-heard aria-live="polite"></p>
+    <div class="grid" data-sides hidden>${Object.entries(ACTIONS.feeding.sides).map(([side, label]) => `<button type="button" class="side" data-say="${side}"><b>${label}</b></button>`).join('')}</div>
+    <button type="button" class="primary" data-again hidden>לנסות שוב</button>
+    <p class="muted">אפשר לומר: ${EXAMPLES.map((e) => `"${e}"`).join(', ')}.</p>
+    <button type="button" class="quiet" data-close>ביטול</button></form>`;
+  const $ = (name) => dialog.querySelector(`[data-${name}]`);
+  let waiting = null; // a nursing command that still needs a side
+
+  const show = (title, heard, again) => {
+    $('title').textContent = title;
+    $('heard').textContent = heard;
+    $('again').hidden = !again;
+    $('sides').hidden = !waiting;
+    dialog.querySelector('form').classList.toggle('listening', !again);
+  };
+  const act = (command, heard) => {
+    // Answering "which side?" with only a side completes the earlier command.
+    const full = waiting && command.action === 'start' && command.side ? { ...waiting, side: command.side } : command;
+    const result = runCommand(store, full);
+    if (result.needSide) {
+      waiting = result.command;
+      start('מאיזה צד?', heard);
+      return;
+    }
+    if (!result.ok) { waiting = null; show(result.text, heard ? `שמעתי: "${heard}"` : '', true); return; }
+    dialog.close();
+    location.hash = `#/member/${result.memberId}`;
+    render();
+    setTimeout(() => toast(result.text, result.undo)); // after the page has changed, which hides messages
+    speak(result.text);
+  };
+  const start = (title = 'אפשר לדבר', heard = '') => {
+    stopListening();
+    show(title, heard, false);
+    stopListening = listen({
+      onPartial: (text) => { $('heard').textContent = text; },
+      onResult: (guesses) => act(understandAny(guesses, store.members()), guesses[0]),
+      onError: (code) => show(VOICE_ERRORS[code] || 'זיהוי הדיבור לא הצליח.', '', code !== 'unsupported'),
+    });
+  };
+
+  dialog.querySelector('form').onsubmit = (ev) => ev.preventDefault();
+  dialog.querySelector('form').onclick = (ev) => {
+    const button = ev.target.closest('button');
+    if (!button) return;
+    if ('close' in button.dataset) dialog.close();
+    if ('again' in button.dataset) { waiting = null; start(); }
+    if (button.dataset.say) { stopListening(); act({ action: 'start', kind: 'feeding', side: button.dataset.say, ago: 0 }, ''); }
+  };
+  dialog.addEventListener('close', () => stopListening(), { once: true });
+  if (!dialog.open) dialog.showModal();
+  start();
+}
+
+/** Says the result out loud, but not at night, when someone may be asleep. */
+function speak(text) {
+  if (isNight(Date.now()) || !window.speechSynthesis) return;
+  const voice = speechSynthesis.getVoices().find((v) => /^(he|iw)/.test(v.lang));
+  if (!voice) return;
+  const u = new SpeechSynthesisUtterance(text);
+  u.voice = voice;
+  u.lang = voice.lang;
+  speechSynthesis.speak(u);
+}
+
+/** The shortcut on the app's icon opens #/voice. */
+function openVoice() {
+  if (location.hash !== '#/voice') return;
+  history.replaceState(null, '', '#/');
+  voiceDialog();
 }
 
 // ---------- sharing ----------
@@ -619,6 +706,7 @@ view.addEventListener('click', (ev) => {
     const next = store.completeTask(id);
     toast('סומן כבוצע', () => { if (next) store.remove('tasks', next.id); store.updateTask(id, { doneAt: null }); });
   }
+  if (act === 'voice') voiceDialog();
   if (act === 'share') shareDialog();
   if (act === 'export') exportBackup();
   if (act === 'import') importBackup();
@@ -636,7 +724,7 @@ view.addEventListener('submit', (ev) => {
 });
 
 store.onChange = render;
-window.addEventListener('hashchange', () => { openInvite(); document.getElementById('toast').hidden = true; render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => { openInvite(); openVoice(); document.getElementById('toast').hidden = true; render(); window.scrollTo(0, 0); });
 // Another tab changed the data: load it so this one doesn't overwrite it.
 window.addEventListener('storage', (e) => { if (e.key === 'family.household') location.reload(); else if (e.key === 'family.v1' && !cloud.hid) location.reload(); });
 /** Opening the app at night goes straight to the baby (when there is only one). */
@@ -656,8 +744,12 @@ document.addEventListener('visibilitychange', () => {
   render();
 });
 window.addEventListener('online', () => cloud.start());
+document.getElementById('mic').innerHTML = MIC;
+document.getElementById('mic').onclick = voiceDialog;
+if (window.speechSynthesis) speechSynthesis.getVoices(); // starts loading them
 setInterval(tick, 1000);
 openInvite();
+openVoice();
 if (!dialog.open) openAtNight();
 render();
 cloud.start();

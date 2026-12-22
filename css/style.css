@@ -2,7 +2,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--ground); color: var(--ink); font: 400 17px/1.4 Rubik, system-ui, sans-serif; }
-#view { max-width: 520px; margin: 0 auto; padding-bottom: 40px; }
+#view { max-width: 520px; margin: 0 auto; padding-bottom: 110px; }
 h1, h2, p { margin: 0; }
 h1 { font-size: 33px; line-height: 1.2; font-weight: 700; }
 h2 { font-size: 20px; font-weight: 600; }
@@ -71,7 +71,7 @@ dialog .colors label { width: 48px; height: 48px; border-radius: 16px; align-ite
 .error { color: #A3261B; font-weight: 500; }
 .error:empty { display: none; }
 
-#toast { position: fixed; inset-inline: 20px; bottom: 20px; max-width: 480px; margin: auto; background: var(--ink); color: #fff; border-radius: 18px; padding: 6px 18px; min-height: 56px; display: flex; align-items: center; justify-content: space-between; }
+#toast { position: fixed; inset-inline: 20px; bottom: 98px; max-width: 480px; margin: auto; background: var(--ink); color: #fff; border-radius: 18px; padding: 6px 18px; min-height: 56px; display: flex; align-items: center; justify-content: space-between; }
 #toast button { font-weight: 600; color: #FFC857; }
 
 .quick { display: flex; gap: 8px; padding: 10px 0; }
@@ -116,3 +116,15 @@ dialog .colors label { width: 48px; height: 48px; border-radius: 16px; align-ite
 dialog .check { flex-direction: row; align-items: center; gap: 12px; min-height: 48px; font-size: 18px; font-weight: 400; overflow-wrap: anywhere; }
 dialog .check input { width: 26px; height: 26px; margin: 0; flex: none; accent-color: var(--green); }
 dialog .check small { display: block; font-size: 14px; color: var(--muted); }
+
+#mic { position: fixed; bottom: 20px; inset-inline-end: max(20px, calc(50% - 240px)); width: 64px; height: 64px; border-radius: 50%; background: var(--green); color: #fff; display: grid; place-items: center; box-shadow: 0 3px 12px rgb(12 19 17 / .3); }
+.night-hours #mic { color: #0C1311; }
+.dark-mode #mic { display: none; } /* the night screen has its own */
+.dark-mode #toast { bottom: 20px; }
+.night .line button[data-act=voice] { gap: 6px; padding-inline: 14px; border: 1px solid #5E4A22; border-radius: 16px; }
+.voice { text-align: center; }
+.voice [data-heard] { min-height: 28px; font-size: 20px; }
+.voice .muted { font-size: 15px; }
+.voice.listening h2::before { content: ''; display: block; width: 72px; height: 72px; margin: 4px auto 16px; border-radius: 50%; background: var(--green); animation: hear 1.4s ease-in-out infinite; }
+@keyframes hear { 50% { transform: scale(.78); } }
+@media (prefers-reduced-motion: reduce) { .voice.listening h2::before { animation: none; } }
