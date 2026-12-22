@@ -444,7 +444,9 @@ function shareDialog() {
   dialog.innerHTML = `<form><h2>שיתוף עם עוד טלפון</h2>
     ${on ? `<p data-share-status>${shareText()}${cloud.phones ? `. טלפונים מחוברים: ${cloud.phones}` : ''}</p>
       <p>מי שמקבל את הקישור רואה ומשנה הכול, אז כדאי לשלוח אותו רק למשפחה.</p>
-      <button type="button" class="primary" data-do="send">שליחת קישור הזמנה</button>`
+      <button type="button" class="primary" data-do="send">שליחת קישור הזמנה</button>
+      <p>${backupText()}</p>
+      <button type="button" class="quiet" data-do="backups">שחזור מגיבוי</button>`
     : `<p>כל מה שרשום כאן יעלה ל-Firebase שלך, וטלפון נוסף יוכל להצטרף עם קישור.</p>
       <button type="button" class="primary" data-do="create">התחלת שיתוף</button>
       <label>קיבלת קישור? אפשר להדביק אותו כאן<input name="invite" type="text" autocomplete="off" dir="ltr"></label>
@@ -470,9 +472,38 @@ function shareDialog() {
       if (parseInvite(form.elements.invite.value)) joinDialog(form.elements.invite.value);
       else form.querySelector('.error').textContent = 'הקישור לא תקין';
     }
+    if (what === 'backups') await busy(button, form, async () => restoreDialog(await cloud.listBackups()));
     if (what === 'create') await busy(button, form, () => cloud.create()) && shareDialog();
   };
   if (!dialog.open) dialog.showModal();
+}
+
+function backupText() {
+  const { day, error } = cloud.backup;
+  if (error) return `הגיבוי היומי לא נשמר. ${esc(errorText(error))}`;
+  return day ? 'הגיבוי היומי של היום נשמר ב-Firebase.' : 'הגיבוי היומי יישמר כשהסנכרון יושלם.';
+}
+
+function restoreDialog(list) {
+  const when = (b) => new Date(b.createdAt).toLocaleString('he-IL', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+  const what = ({ counts: c }) => `אנשים: ${c.members}, רישומים: ${c.events}, משימות וקניות: ${c.tasks}`;
+  dialog.innerHTML = `<form><h2>שחזור מגיבוי</h2>
+    ${list.length ? `<p>השחזור מחליף את הנתונים בכל המכשירים. לפני כן נשמר גיבוי של המצב הנוכחי, כך שאפשר לחזור גם אליו.</p>
+    <fieldset><legend class="sr">גיבויים</legend>${list.map((b, i) => `<label class="check"><input type="radio" name="backup" value="${i}" ${i ? '' : 'checked'}><span>${esc(when(b))}<small>${b.key.includes('T') ? 'לפני שחזור. ' : ''}${what(b)}</small></span></label>`).join('')}</fieldset>` : '<p>עוד אין גיבויים.</p>'}
+    <p class="error" role="alert"></p>
+    ${list.length ? '<button type="button" class="primary" data-do="restore">שחזור</button>' : ''}
+    <button type="button" class="quiet" data-do="close">ביטול</button></form>`;
+  const form = dialog.querySelector('form');
+  form.onsubmit = (ev) => ev.preventDefault();
+  form.onchange = () => { const b = form.querySelector('[data-do=restore]'); delete b.dataset.sure; b.textContent = 'שחזור'; };
+  form.onclick = async (ev) => {
+    const button = ev.target.closest('[data-do]');
+    if (!button) return;
+    if (button.dataset.do === 'close') dialog.close();
+    if (button.dataset.do !== 'restore') return;
+    if (!button.dataset.sure) { button.dataset.sure = '1'; button.textContent = 'להחליף את הנתונים? לחיצה נוספת לאישור'; return; }
+    if (await busy(button, form, () => cloud.restoreBackup(list[Number(form.elements.backup.value)]))) { dialog.close(); toast('הנתונים שוחזרו'); }
+  };
 }
 
 /** Runs a slow action from a button. True if it worked; otherwise the form says why. */
@@ -620,6 +651,7 @@ let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); return; }
   cloud.start(); // does nothing when already connected
+  cloud.dailyBackup();
   if (Date.now() - hiddenAt > 5 * 60000) openAtNight(); // not after a quick look at another app
   render();
 });

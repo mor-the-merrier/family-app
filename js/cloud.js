@@ -7,15 +7,23 @@
  * Sign-in is anonymous. The long random household code in the invite link is what
  * lets a phone join, so the link should be sent only to people who should see everything.
  *
+ *   households/{hid}/backups/{key}                a full copy: { createdAt, parts, counts }
+ *   households/{hid}/backupParts/{key}_{n}        its data, in pieces (a document holds up to 1 MB)
+ *
+ * Once a day the first phone to open saves a backup; key is the date. A restore first
+ * saves the current data too, with the time added to the key.
+ *
  * The phone's own copy always works. Each write is also marked as pending until the
  * server confirms it, so nothing is lost offline or if the app closes in the middle.
  *
  * The logic talks to an adapter, so tests can run without Firebase.
  */
-import { COLLECTIONS } from './store.js';
+import { COLLECTIONS, addDays, dayOf } from './store.js';
 
 const HOUSEHOLD_KEY = 'family.household';
 const PENDING_KEY = 'family.pending';
+const KEEP_DAYS = 14;
+const PART = 250000; // characters; Hebrew takes 2 bytes each
 
 function newCode() {
   const chars = 'abcdefghijkmnpqrstuvwxyz23456789'; // 32 characters, no look-alikes
@@ -42,6 +50,8 @@ export class Cloud {
     this.counter = 0;
     this.connected = false;
     this.unsubscribe = null;
+    this.complete = new Set(); // collections fully received from the server
+    this.backup = { day: null, error: null, retryAt: 0, busy: false };
     store.onWrite = (ops) => this.write(ops);
   }
 
@@ -115,6 +125,8 @@ export class Cloud {
 
   attach() {
     this.connected = true;
+    this.complete.clear();
+    this.backup = { day: null, error: null, retryAt: 0, busy: false };
     this.setStatus('connecting');
     this.send(Object.keys(this.pending)); // before listening, so newer local edits aren't overwritten
     this.unsubscribe = this.adapter.subscribe(this.hid, {
@@ -179,6 +191,67 @@ export class Cloud {
     }
     this.store.replaceLocal({ [coll]: next });
     if (this.status !== 'error') this.setStatus(complete ? 'synced' : 'offline');
+    if (complete) this.complete.add(coll);
+    this.dailyBackup();
+  }
+
+  // ---------- backups ----------
+
+  /** Saves today's backup if no phone has yet. Safe to call often. */
+  async dailyBackup() {
+    const b = this.backup;
+    const day = dayOf(this.store.now());
+    if (!this.connected || this.complete.size < COLLECTIONS.length || b.busy || b.day === day || this.store.now() < b.retryAt) return;
+    if (this.isEmpty()) return;
+    b.busy = true;
+    const hid = this.hid;
+    try {
+      if (!await this.adapter.getBackup(hid, day)) {
+        try {
+          await this.saveBackup(day);
+        } catch (e) {
+          if (!await this.adapter.getBackup(hid, day)) throw e; // otherwise another phone was first
+        }
+        // An old backup that wasn't deleted is no reason to report a failure.
+        await this.adapter.pruneBackups(hid, addDays(day, -KEEP_DAYS)).catch((e) => console.warn('Old backups stay', e));
+      }
+      b.day = day;
+      b.error = null;
+    } catch (e) {
+      console.warn('Backup failed', e);
+      b.error = e;
+      b.retryAt = this.store.now() + 10 * 60000;
+    } finally {
+      b.busy = false;
+      this.onStatus();
+    }
+  }
+
+  isEmpty() {
+    return COLLECTIONS.every((c) => !Object.keys(this.store.state[c]).length);
+  }
+
+  saveBackup(key) {
+    const { state } = this.store;
+    const text = JSON.stringify(state);
+    const parts = [];
+    for (let i = 0; i < text.length; i += PART) parts.push(text.slice(i, i + PART));
+    const counts = Object.fromEntries(COLLECTIONS.map((c) => [c, Object.keys(state[c]).length]));
+    return this.adapter.saveBackup(this.hid, key, { parts: parts.length, counts }, parts);
+  }
+
+  /** Newest first: [{ key, createdAt, parts, counts }] */
+  async listBackups() {
+    return (await this.adapter.listBackups(this.hid)).sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  /** Puts a backup back on all the phones, after saving what is there now. */
+  async restoreBackup({ key, parts }) {
+    const text = (await this.adapter.readBackup(this.hid, key, parts)).join('');
+    const d = new Date(this.store.now());
+    const time = [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join('') + String(d.getMilliseconds()).padStart(3, '0');
+    if (!this.isEmpty()) await this.saveBackup(`${dayOf(d)}T${time}`);
+    this.store.importJSON(text);
   }
 }
 
@@ -247,6 +320,41 @@ export function firebaseAdapter() {
     async fetchAll(hid) {
       const snaps = await withTimeout(Promise.all(COLLECTIONS.map((c) => home(hid).collection(c).get({ source: 'server' }))));
       return Object.fromEntries(COLLECTIONS.map((c, i) => [c, Object.fromEntries(snaps[i].docs.map((d) => [d.id, d.data()]))]));
+    },
+
+    async getBackup(hid, key) {
+      return (await withTimeout(home(hid).collection('backups').doc(key).get({ source: 'server' }))).exists;
+    },
+
+    saveBackup(hid, key, meta, parts) {
+      const createdAt = window.firebase.firestore.FieldValue.serverTimestamp();
+      const batch = db.batch(); // all of it or nothing
+      batch.set(home(hid).collection('backups').doc(key), { ...meta, createdAt });
+      parts.forEach((text, n) => batch.set(home(hid).collection('backupParts').doc(`${key}_${n}`), { text, createdAt }));
+      return withTimeout(batch.commit());
+    },
+
+    async listBackups(hid) {
+      const snap = await withTimeout(home(hid).collection('backups').get({ source: 'server' }));
+      return snap.docs.map((d) => ({ key: d.id, ...d.data(), createdAt: d.data().createdAt.toMillis() }));
+    },
+
+    async readBackup(hid, key, count) {
+      const refs = Array.from({ length: count }, (_, n) => home(hid).collection('backupParts').doc(`${key}_${n}`));
+      const snaps = await withTimeout(Promise.all(refs.map((ref) => ref.get({ source: 'server' }))));
+      if (snaps.some((s) => !s.exists)) throw new Error('הגיבוי הזה לא שלם');
+      return snaps.map((s) => s.data().text);
+    },
+
+    async pruneBackups(hid, before) {
+      const id = window.firebase.firestore.FieldPath.documentId();
+      const old = await withTimeout(home(hid).collection('backups').where(id, '<', before).get({ source: 'server' }));
+      for (const d of old.docs) {
+        const batch = db.batch();
+        for (let n = 0; n < d.data().parts; n += 1) batch.delete(home(hid).collection('backupParts').doc(`${d.id}_${n}`));
+        batch.delete(d.ref);
+        await withTimeout(batch.commit());
+      }
     },
 
     subscribe(hid, { onRecords, onHousehold, onError }) {

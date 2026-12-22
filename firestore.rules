@@ -30,6 +30,15 @@ service cloud.firestore {
       match /{collection}/{id} {
         allow read, write: if collection in ['members', 'events', 'tasks'] && isMember(hid);
       }
+
+      // Backups can't be changed, and can be deleted only when they are old.
+      match /{collection}/{id} {
+        allow read: if collection in ['backups', 'backupParts'] && isMember(hid);
+        allow create: if collection in ['backups', 'backupParts'] && isMember(hid)
+          && request.resource.data.createdAt == request.time;
+        allow delete: if collection in ['backups', 'backupParts'] && isMember(hid)
+          && resource.data.createdAt < request.time - duration.value(13, 'd');
+      }
     }
   }
 }

@@ -115,3 +115,4 @@ dialog .colors label { width: 48px; height: 48px; border-radius: 16px; align-ite
 .card > .quiet { width: 100%; font-size: 16px; }
 dialog .check { flex-direction: row; align-items: center; gap: 12px; min-height: 48px; font-size: 18px; font-weight: 400; overflow-wrap: anywhere; }
 dialog .check input { width: 26px; height: 26px; margin: 0; flex: none; accent-color: var(--green); }
+dialog .check small { display: block; font-size: 14px; color: var(--muted); }

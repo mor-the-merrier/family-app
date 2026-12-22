@@ -19,10 +19,19 @@ function server() {
       const need = () => { if (!line.online) throw new Error('offline'); };
       line.adapter = {
         async signIn() { need(); return uid; },
-        async createHousehold(hid, data) { need(); homes[hid] = { ...clone(data), members_: {}, events_: {}, tasks_: {} }; },
+        async createHousehold(hid, data) { need(); homes[hid] = { ...clone(data), members_: {}, events_: {}, tasks_: {}, backups_: {} }; },
         async getHousehold(hid) { need(); return homes[hid] || null; },
         async joinHousehold(hid, u) { need(); homes[hid].members.push(u); notify(); },
         async fetchAll(hid) { need(); const h = homes[hid]; return clone({ members: h.members_, events: h.events_, tasks: h.tasks_ }); },
+        async getBackup(hid, key) { need(); return key in homes[hid].backups_; },
+        async saveBackup(hid, key, meta, parts) {
+          need();
+          if (line.noBackup || key in homes[hid].backups_) throw new Error('permission-denied');
+          homes[hid].backups_[key] = { ...clone(meta), createdAt: Date.now(), text: parts };
+        },
+        async listBackups(hid) { need(); return Object.entries(homes[hid].backups_).map(([key, { text, ...m }]) => ({ key, ...m })); },
+        async readBackup(hid, key, count) { need(); const { text } = homes[hid].backups_[key]; assert.equal(text.length, count); return text; },
+        async pruneBackups(hid, before) { need(); for (const k of Object.keys(homes[hid].backups_)) if (k < before) delete homes[hid].backups_[k]; },
         subscribe(hid, { onRecords, onHousehold }) {
           const push = () => {
             if (!line.online) return;
@@ -183,4 +192,55 @@ test('invite links', () => {
   assert.equal(parseInvite(`https://x.github.io/family-app/#/join/${code}`), code);
   assert.equal(parseInvite(` ${code} `), code);
   assert.equal(parseInvite('https://x.github.io/family-app/'), null);
+});
+
+test('one backup a day, whoever opens first, and old ones go away', async () => {
+  const { s, a, b, baby } = await twoPhones();
+  const { backups_: saved } = s.homes[a.cloud.hid];
+  assert.equal(Object.keys(saved).length, 1);
+  const first = Date.now();
+  for (let day = 1; day <= 20; day += 1) {
+    a.store.now = b.store.now = () => first + day * 86400000;
+    (day % 2 ? a : b).store.logMoment(baby.id, 'diaper');
+    await settle();
+  }
+  assert.equal(Object.keys(saved).length, 15); // today and 14 days back
+  assert.equal(Object.values(saved).at(-1).counts.events, 20);
+});
+
+test('restoring brings a deleted child back on both phones, and can be undone', async () => {
+  const { a, b, baby } = await twoPhones();
+  a.store.removeMember(baby.id);
+  a.store.addMember({ type: 'adult', name: 'אבא' });
+  await settle();
+  assert.equal(b.store.members()[0].name, 'אבא');
+  await b.cloud.restoreBackup((await b.cloud.listBackups())[0]);
+  await settle();
+  assert.deepEqual(a.store.members().map((m) => m.name), ['נועם']);
+  const before = (await a.cloud.listBackups()).find((x) => x.key.includes('T'));
+  await a.cloud.restoreBackup(before);
+  await settle();
+  assert.deepEqual(b.store.members().map((m) => m.name), ['אבא']);
+});
+
+test('a large history is split and comes back whole', async () => {
+  const { s, a, b, baby } = await twoPhones();
+  for (let i = 0; i < 2500; i += 1) a.store.state.events[`e${i}`] = { id: `e${i}`, memberId: baby.id, kind: 'medicine', note: 'סירופ', amount: '"5"', side: null, start: i, end: i, updatedAt: i };
+  await a.cloud.saveBackup('2020-01-01');
+  const saved = (await a.cloud.listBackups()).find((x) => x.key === '2020-01-01');
+  assert.ok(saved.parts > 1);
+  await b.cloud.restoreBackup(saved);
+  assert.equal(b.store.events(baby.id).length, 2500);
+  assert.ok(s.homes[a.cloud.hid].backups_['2020-01-01'].text.every((p) => p.length <= 250000));
+});
+
+test('a failed backup is reported and does not stop the sync', async () => {
+  const s = server();
+  const a = open(s.phone('a'));
+  a.line.noBackup = true;
+  a.store.addMember({ type: 'baby', name: 'נועם' });
+  await a.cloud.create();
+  await settle();
+  assert.ok(a.cloud.backup.error);
+  assert.equal(a.cloud.status, 'synced');
 });

@@ -106,7 +106,9 @@ export class Store {
     if (!data || COLLECTIONS.some((c) => !data[c] || typeof data[c] !== 'object')) {
       throw new Error('הקובץ לא נראה כמו גיבוי של האפליקציה');
     }
-    const ops = COLLECTIONS.flatMap((coll) => [...new Set([...Object.keys(this.state[coll]), ...Object.keys(data[coll])])].map((id) => ({ coll, id })));
+    const ops = COLLECTIONS.flatMap((coll) => [...new Set([...Object.keys(this.state[coll]), ...Object.keys(data[coll])])].map((id) => ({ coll, id })))
+      // Records that didn't change don't need to be sent again.
+      .filter(({ coll, id }) => !this.state[coll][id] || !data[coll][id] || this.state[coll][id].updatedAt !== data[coll][id].updatedAt);
     this.state = Object.fromEntries(COLLECTIONS.map((c) => [c, data[c]]));
     this.save(ops);
   }
