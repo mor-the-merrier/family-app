@@ -43,6 +43,7 @@ class ListenService : Service() {
         private const val CHANNEL = "listening"
         private const val COMMAND = "command"
         private const val UNDO = "undo"
+        private const val GOOGLE_VOICE = "com.google.android.tts"
         private const val ASLEEP = "ממתין לטעינה"
 
         /** The service while it runs; main thread. */
@@ -110,10 +111,7 @@ class ListenService : Service() {
         charging = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
         registerReceiver(power, IntentFilter(Intent.ACTION_POWER_CONNECTED).apply { addAction(Intent.ACTION_POWER_DISCONNECTED) })
         lock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Koalas:listen")
-        voice = TextToSpeech(this) { status ->
-            canSpeak = status == TextToSpeech.SUCCESS &&
-                (voice?.setLanguage(Locale("he", "IL")) ?: TextToSpeech.LANG_NOT_SUPPORTED) >= TextToSpeech.LANG_AVAILABLE
-        }
+        openVoice(GOOGLE_VOICE)
         getSystemService(NotificationManager::class.java).cancel(2)
         Settings.batteryMark(this)
         Settings.note(this, "ההקשבה הופעלה")
@@ -287,7 +285,8 @@ class ListenService : Service() {
         last = result.optString("text")
         Settings.note(this, last)
         if (result.optBoolean("needSide")) {
-            say(last, ToneGenerator.TONE_PROP_BEEP2) { main.postDelayed({ hear() }, 200) }
+            show("מאיזה צד? אפשר לענות עכשיו")
+            say(last, ToneGenerator.TONE_PROP_PROMPT) { main.postDelayed({ hear() }, 250) }
             return
         }
         val ok = result.optBoolean("ok")
@@ -320,6 +319,23 @@ class ListenService : Service() {
 
     // ---------- sounds ----------
 
+    /** Google's voice speaks Hebrew; Samsung's, often the default, may not. Falls back to the default. */
+    private fun openVoice(engine: String?) {
+        voice = TextToSpeech(this, { status ->
+            main.post { // it can report back before the constructor has returned
+                val v = voice
+                if (closed || v == null) return@post
+                val hebrew = if (status == TextToSpeech.SUCCESS) v.setLanguage(Locale("he", "IL")) else TextToSpeech.LANG_NOT_SUPPORTED
+                canSpeak = hebrew >= TextToSpeech.LANG_AVAILABLE
+                Settings.note(this, "קול בעברית: ${if (canSpeak) "יש" else "אין"} (${engine ?: "ברירת מחדל"}, $status, $hebrew)")
+                if (!canSpeak && engine != null) {
+                    v.shutdown()
+                    openVoice(null)
+                }
+            }
+        }, engine)
+    }
+
     private fun night() = Calendar.getInstance().get(Calendar.HOUR_OF_DAY).let { it >= 20 || it < 8 }
 
     private fun tone(type: Int, ms: Int) {
@@ -332,8 +348,8 @@ class ListenService : Service() {
     private fun say(text: String, otherwise: Int?, then: () -> Unit) {
         val v = voice
         if (v == null || !canSpeak) {
-            otherwise?.let { tone(it, 150) }
-            main.postDelayed(then, 400)
+            otherwise?.let { tone(it, 400) }
+            main.postDelayed(then, 700)
             return
         }
         var once = false
