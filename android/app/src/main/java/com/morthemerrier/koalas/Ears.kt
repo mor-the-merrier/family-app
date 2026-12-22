@@ -10,12 +10,27 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 
-/** Hears one Hebrew sentence with the phone's speech recognizer. Main thread only. */
+/**
+ * Hears one Hebrew sentence with the phone's speech recognizer, which stops by itself after a
+ * short silence. The timers here are only for a recognizer that got stuck. Main thread only.
+ */
 class Ears(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var done: ((List<String>, String?) -> Unit)? = null
     private val timeout = Runnable { finish(emptyList(), "timeout") }
+    private val limit = Runnable { finish(emptyList(), "timeout") }
+
+    private companion object {
+        const val SILENCE = 2_000L // a pause this long ends the sentence; the recognizer may use its own value
+        const val STUCK = 10_000L // nothing at all heard for this long
+        const val LIMIT = 60_000L // never keep the microphone open longer
+    }
+
+    private fun stillTalking() {
+        main.removeCallbacks(timeout)
+        if (done != null) main.postDelayed(timeout, STUCK)
+    }
 
     /** onDone gets the guesses, best first, or an error name. It is called exactly once, unless cancelled. */
     fun listen(onPartial: (String) -> Unit = {}, onDone: (List<String>, String?) -> Unit) {
@@ -34,11 +49,12 @@ class Ears(private val context: Context) {
                 finish(guesses, if (guesses.isEmpty()) "no-speech" else null)
             }
             override fun onPartialResults(partial: Bundle?) {
+                stillTalking()
                 partial?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let(onPartial)
             }
             override fun onError(error: Int) = finish(emptyList(), name(error))
             override fun onReadyForSpeech(params: Bundle?) = Unit
-            override fun onBeginningOfSpeech() = Unit
+            override fun onBeginningOfSpeech() = stillTalking()
             override fun onRmsChanged(rms: Float) = Unit
             override fun onBufferReceived(buffer: ByteArray?) = Unit
             override fun onEndOfSpeech() = Unit
@@ -50,9 +66,12 @@ class Ears(private val context: Context) {
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "he-IL")
                 .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCE)
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCE)
                 .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
         )
-        main.postDelayed(timeout, 15_000)
+        stillTalking()
+        main.postDelayed(limit, LIMIT)
     }
 
     fun cancel() {
@@ -69,6 +88,7 @@ class Ears(private val context: Context) {
 
     private fun close() {
         main.removeCallbacks(timeout)
+        main.removeCallbacks(limit)
         recognizer?.destroy()
         recognizer = null
     }
