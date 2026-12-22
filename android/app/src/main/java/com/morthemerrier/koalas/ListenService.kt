@@ -37,8 +37,15 @@ import java.util.Locale
 class ListenService : Service() {
 
     companion object {
-        /** Must be made of words the small English model knows. */
-        const val WAKE_PHRASE = "hey computer"
+        /** What to say, as shown in the app. */
+        const val WAKE_PHRASE = "hey nuni"
+        /**
+         * What the small English model hears. It knows only English words (an unknown one is dropped
+         * from the phrase!), so "nuni" is written with words that sound the same.
+         * The second phrase stays as a backup until the first has proved itself.
+         */
+        private val WAKE_SOUNDS = listOf("hey new knee", "hey computer")
+        private const val WAKE_CONFIDENCE = 0.6
         private const val SAMPLE_RATE = 16000f
         private const val CHANNEL = "listening"
         private const val COMMAND = "command"
@@ -201,7 +208,8 @@ class ListenService : Service() {
             return
         }
         try {
-            val r = Recognizer(m, SAMPLE_RATE, "[\"$WAKE_PHRASE\", \"[unk]\"]")
+            val r = Recognizer(m, SAMPLE_RATE, JSONArray(WAKE_SOUNDS + "[unk]").toString())
+            r.setWords(true) // adds a confidence to every word
             wakeRecognizer = r
             wakeEars = SpeechService(r, SAMPLE_RATE).also { it.startListening(wakeListener) }
         } catch (e: Exception) {
@@ -221,8 +229,9 @@ class ListenService : Service() {
     }
 
     private val wakeListener = object : RecognitionListener {
-        override fun onPartialResult(hypothesis: String?) = check(hypothesis, "partial")
-        override fun onResult(hypothesis: String?) = check(hypothesis, "text")
+        // Only a finished phrase counts, not a guess in the middle of talking: fewer false alarms.
+        override fun onPartialResult(hypothesis: String?) = Unit
+        override fun onResult(hypothesis: String?) = check(hypothesis)
         override fun onFinalResult(hypothesis: String?) = Unit
         override fun onTimeout() = Unit
         override fun onError(e: Exception?) {
@@ -233,9 +242,16 @@ class ListenService : Service() {
             }
         }
 
-        private fun check(json: String?, key: String) {
+        private fun check(json: String?) {
             if (json == null || busy || closed || wakeEars == null) return
-            if (JSONObject(json).optString(key).contains(WAKE_PHRASE)) begin("מילת הפעלה")
+            val heard = JSONObject(json)
+            val phrase = WAKE_SOUNDS.firstOrNull { heard.optString("text").contains(it) } ?: return
+            val words = heard.optJSONArray("result") ?: JSONArray()
+            val sure = (0 until words.length()).map { words.getJSONObject(it) }
+                .filter { it.optString("word") in phrase.split(" ") }
+                .minOfOrNull { it.optDouble("conf", 1.0) } ?: 1.0
+            val text = "$phrase, ${"%.2f".format(Locale.US, sure)}"
+            if (sure >= WAKE_CONFIDENCE) begin(text) else Settings.note(this@ListenService, "אולי קראו לי ($text)")
         }
     }
 
