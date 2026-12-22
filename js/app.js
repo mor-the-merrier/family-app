@@ -243,7 +243,7 @@ function render() {
   const [, screen, id] = location.hash.split('/');
   const m = store.state.members[id];
   const auto = screen === 'member' && m && MEMBER_TYPES[m.type].night && wasNight && !stayInDay;
-  const night = !!m && (screen === 'night' || auto);
+  const night = Boolean(m && (screen === 'night' || auto)); // classList.toggle flips when given undefined
   document.body.classList.toggle('night-hours', wasNight);
   document.body.classList.toggle('dark-mode', night);
   document.querySelector('meta[name=theme-color]').content = night || wasNight ? '#0C1311' : '#EDF3F1';
