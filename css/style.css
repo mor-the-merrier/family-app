@@ -107,3 +107,6 @@ dialog .colors label { width: 48px; height: 48px; border-radius: 16px; align-ite
 .night-hours :is(.quick input, .quick select, dialog input:not([type=radio]), dialog select) { background: #1A2522; border-color: #5E6B52; }
 .night-hours :is(.error, .danger) { color: #F09A8C; }
 .night-hours #toast { background: #2A3733; }
+
+.share { align-self: center; padding: 0 18px; border: 1px solid #8CA39C; border-radius: 16px; font-size: 16px; font-weight: 500; }
+:disabled { opacity: .6; }

@@ -1,0 +1,35 @@
+rules_version = '2';
+
+// Firebase console → Firestore Database → Rules → paste → Publish.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isMember(hid) {
+      return signedIn() &&
+        request.auth.uid in get(/databases/$(database)/documents/households/$(hid)).data.members;
+    }
+
+    match /households/{hid} {
+      // Opening one household by its code is how the invite link works. Listing is not allowed.
+      allow get: if signedIn();
+
+      allow create: if signedIn()
+        && hid.size() >= 16
+        && request.resource.data.members == [request.auth.uid];
+
+      // The only change allowed: someone with the code adds themselves.
+      allow update: if signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
+        && request.resource.data.members.hasAll(resource.data.members)
+        && request.resource.data.members.removeAll(resource.data.members) == [request.auth.uid];
+
+      match /{collection}/{id} {
+        allow read, write: if collection in ['members', 'events', 'tasks'] && isMember(hid);
+      }
+    }
+  }
+}

@@ -1,6 +1,6 @@
 // Opens the app offline. Network first, so a new version arrives on the next load.
-const CACHE = 'family-v1';
-const FILES = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/store.js', 'js/types.js', 'manifest.webmanifest', 'icons/icon.svg'];
+const CACHE = 'family-v2';
+const FILES = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/store.js', 'js/types.js', 'js/cloud.js', 'manifest.webmanifest', 'icons/icon.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
@@ -17,6 +17,8 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
+  // Firebase talks to its servers by itself; only its code and the font are cached.
+  if (/\.googleapis\.com$/.test(new URL(e.request.url).hostname) && !e.request.url.includes('//fonts.')) return;
   const own = new URL(e.request.url).origin === location.origin;
   e.respondWith(
     fetch(e.request, own ? { cache: 'no-cache' } : undefined)

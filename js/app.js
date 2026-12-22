@@ -1,7 +1,9 @@
 import { ACTIONS, COLORS, HOME, MEMBER_TYPES } from './types.js';
 import { Store, addDays, dayOf, isNight } from './store.js';
+import { Cloud, firebaseAdapter, parseInvite } from './cloud.js';
 
 const store = new Store({ storage: window.localStorage });
+const cloud = new Cloud(store, firebaseAdapter(), { storage: window.localStorage, onStatus: cloudChanged });
 const view = document.getElementById('view');
 const dialog = document.getElementById('dialog');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -128,6 +130,7 @@ function homeScreen() {
     ${taskCard('מה יש היום', today, (t) => t.area)}
     ${members.length && !today.length ? '<section class="card"><h2>מה יש היום</h2><p>אין משימות או תורים להיום.</p></section>' : ''}
     <a class="house" href="#/home"><span><b>הבית</b>${homeOpen === 1 ? 'משימה פתוחה אחת' : `${homeOpen} משימות פתוחות`}</span></a>
+    <button class="share" data-act="share">${shareText()}</button>
     <div class="tools"><button data-act="export">שמירת גיבוי</button><button data-act="import">טעינת גיבוי</button></div>
   </div>`;
 }
@@ -386,6 +389,111 @@ function momentForm(memberId, kind, from = {}) {
   });
 }
 
+// ---------- sharing ----------
+
+function shareText() {
+  if (cloud.status === 'off') return 'שיתוף עם עוד טלפון';
+  if (cloud.status === 'error') return 'הסנכרון נעצר. לפרטים';
+  if (Object.keys(cloud.pending).length && cloud.status !== 'connecting') return 'יש רישומים שמחכים לסנכרון';
+  return { connecting: 'מתחבר לסנכרון', offline: 'אין חיבור. הרישום נשמר בטלפון', synced: 'מסונכרן' }[cloud.status];
+}
+
+function cloudChanged() {
+  const button = document.querySelector('[data-act=share]');
+  if (button) button.textContent = shareText();
+  if (dialog.open && dialog.querySelector('[data-share-status]')) shareDialog();
+}
+
+const inviteLink = () => `${location.origin}${location.pathname}#/join/${cloud.hid}`;
+
+function errorText(e) {
+  if (e && e.code === 'permission-denied') return 'ל-Firebase אין הרשאות מתאימות. צריך לפרסם את firestore.rules.';
+  if (e && /operation-not-allowed|admin-restricted/.test(e.code || '')) return 'צריך להפעיל כניסה אנונימית ב-Firebase: Authentication, Sign-in method, Anonymous.';
+  return (e && e.message) || 'משהו השתבש';
+}
+
+function shareDialog() {
+  const on = cloud.status !== 'off';
+  dialog.innerHTML = `<form><h2>שיתוף עם עוד טלפון</h2>
+    ${on ? `<p data-share-status>${shareText()}${cloud.phones ? `. טלפונים מחוברים: ${cloud.phones}` : ''}</p>
+      <p>מי שמקבל את הקישור רואה ומשנה הכול, אז כדאי לשלוח אותו רק למשפחה.</p>
+      <button type="button" class="primary" data-do="send">שליחת קישור הזמנה</button>`
+    : `<p>כל מה שרשום כאן יעלה ל-Firebase שלך, וטלפון נוסף יוכל להצטרף עם קישור.</p>
+      <button type="button" class="primary" data-do="create">התחלת שיתוף</button>
+      <label>קיבלת קישור? אפשר להדביק אותו כאן<input name="invite" type="text" autocomplete="off" dir="ltr"></label>
+      <button type="button" class="quiet" data-do="join">הצטרפות</button>`}
+    <p class="error" role="alert">${cloud.status === 'error' ? esc(errorText(cloud.error)) : ''}</p>
+    <button type="button" class="quiet" data-do="close">סגירה</button>
+    ${on ? '<button type="button" class="danger" data-do="leave">הפסקת השיתוף בטלפון הזה</button>' : ''}</form>`;
+  const form = dialog.querySelector('form');
+  form.onsubmit = (ev) => ev.preventDefault();
+  form.onclick = async (ev) => {
+    const button = ev.target.closest('[data-do]');
+    if (!button) return;
+    const what = button.dataset.do;
+    if (what === 'close') dialog.close();
+    if (what === 'leave') {
+      if (button.dataset.sure) { cloud.leave(); dialog.close(); render(); } else { button.dataset.sure = '1'; button.textContent = 'להפסיק? לחיצה נוספת לאישור'; }
+    }
+    if (what === 'send') {
+      if (navigator.share) navigator.share({ title: 'המשפחה', url: inviteLink() }).catch(() => {});
+      else navigator.clipboard.writeText(inviteLink()).then(() => { button.textContent = 'הקישור הועתק'; });
+    }
+    if (what === 'join') {
+      if (parseInvite(form.elements.invite.value)) joinDialog(form.elements.invite.value);
+      else form.querySelector('.error').textContent = 'הקישור לא תקין';
+    }
+    if (what === 'create') await busy(button, form, () => cloud.create()) && shareDialog();
+  };
+  if (!dialog.open) dialog.showModal();
+}
+
+/** Runs a slow action from a button. True if it worked; otherwise the form says why. */
+async function busy(button, form, action) {
+  const text = button.textContent;
+  button.disabled = true;
+  button.textContent = 'רגע';
+  form.querySelector('.error').textContent = '';
+  try {
+    await action();
+    return true;
+  } catch (e) {
+    console.warn(e);
+    form.querySelector('.error').textContent = errorText(e);
+    button.disabled = false;
+    button.textContent = text;
+    return false;
+  }
+}
+
+function joinDialog(invite) {
+  const hasData = store.members().length > 0;
+  dialog.innerHTML = `<form><h2>הצטרפות למשפחה</h2>
+    <p>${hasData ? 'מה ששמור בטלפון הזה יוחלף בנתונים המשותפים. אם צריך אותו, כדאי לשמור קודם גיבוי.' : 'הנתונים המשותפים יופיעו גם בטלפון הזה.'}</p>
+    <p class="error" role="alert"></p>
+    <button type="button" class="primary" data-do="join">הצטרפות</button>
+    ${hasData ? '<button type="button" class="quiet" data-do="backup">שמירת גיבוי</button>' : ''}
+    <button type="button" class="quiet" data-do="close">ביטול</button></form>`;
+  const form = dialog.querySelector('form');
+  form.onsubmit = (ev) => ev.preventDefault();
+  form.onclick = async (ev) => {
+    const button = ev.target.closest('[data-do]');
+    if (!button) return;
+    if (button.dataset.do === 'close') dialog.close();
+    if (button.dataset.do === 'backup') exportBackup();
+    if (button.dataset.do === 'join' && await busy(button, form, () => cloud.join(invite))) { dialog.close(); render(); }
+  };
+  if (!dialog.open) dialog.showModal();
+}
+
+/** An invite link was opened: #/join/CODE */
+function openInvite() {
+  if (!location.hash.startsWith('#/join/')) return;
+  const code = parseInvite(location.href);
+  history.replaceState(null, '', '#/');
+  if (code && code !== cloud.hid) joinDialog(code);
+}
+
 // ---------- backup ----------
 
 function exportBackup() {
@@ -399,7 +507,7 @@ function exportBackup() {
 function importBackup() {
   openForm({
     title: 'טעינת גיבוי',
-    body: `<p>הגיבוי יחליף את כל מה שיש עכשיו במכשיר הזה.</p>${field('קובץ', '<input name="file" type="file" accept="application/json" required>')}`,
+    body: `<p>הגיבוי יחליף את כל מה שיש עכשיו ${cloud.hid ? 'בכל הטלפונים המשותפים' : 'במכשיר הזה'}.</p>${field('קובץ', '<input name="file" type="file" accept="application/json" required>')}`,
     save: () => {
       dialog.querySelector('[name=file]').files[0].text().then((text) => store.importJSON(text)).catch(() => toast('לא הצלחתי לקרוא את הקובץ'));
     },
@@ -451,6 +559,7 @@ view.addEventListener('click', (ev) => {
     const next = store.completeTask(id);
     toast('סומן כבוצע', () => { if (next) store.remove('tasks', next.id); store.updateTask(id, { doneAt: null }); });
   }
+  if (act === 'share') shareDialog();
   if (act === 'export') exportBackup();
   if (act === 'import') importBackup();
 });
@@ -467,9 +576,9 @@ view.addEventListener('submit', (ev) => {
 });
 
 store.onChange = render;
-window.addEventListener('hashchange', () => { document.getElementById('toast').hidden = true; render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => { openInvite(); document.getElementById('toast').hidden = true; render(); window.scrollTo(0, 0); });
 // Another tab changed the data: load it so this one doesn't overwrite it.
-window.addEventListener('storage', () => location.reload());
+window.addEventListener('storage', (e) => { if (e.key === 'family.household') location.reload(); else if (e.key === 'family.v1' && !cloud.hid) location.reload(); });
 /** Opening the app at night goes straight to the baby (when there is only one). */
 function openAtNight() {
   stayInDay = false;
@@ -481,12 +590,16 @@ function openAtNight() {
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); return; }
+  cloud.start(); // does nothing when already connected
   if (Date.now() - hiddenAt > 5 * 60000) openAtNight(); // not after a quick look at another app
   render();
 });
+window.addEventListener('online', () => cloud.start());
 setInterval(tick, 1000);
-openAtNight();
+openInvite();
+if (!dialog.open) openAtNight();
 render();
+cloud.start();
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 if (navigator.storage?.persist) navigator.storage.persist();

@@ -2,8 +2,8 @@
  * Data layer. No DOM here, so it can be tested with Node and later driven by voice:
  * "started nursing on the right" is just store.startTimer(babyId, 'feeding', 'right').
  *
- * Every record is a separate object with an id and updatedAt, ready to become
- * one Firestore document each when family sharing is added.
+ * Every record is a separate object, and one Firestore document when sharing is on
+ * (see cloud.js). Writes are reported through onWrite.
  *
  *   members: { id, type, name, birthDate, color, createdAt }
  *   events:  { id, memberId, kind, side, note, amount, start, end }   what happened (end = null: running)
@@ -14,7 +14,7 @@
 import { ACTIONS, HOME, MEMBER_TYPES } from './types.js';
 
 const KEY = 'family.v1';
-const COLLECTIONS = ['members', 'events', 'tasks'];
+export const COLLECTIONS = ['members', 'events', 'tasks'];
 const newId = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -40,6 +40,12 @@ export function bagDay(time) {
   return dayOf(d);
 }
 
+/** updatedAt changes with every write, so ids and times are enough to compare. */
+function sameRecords(a, b) {
+  const ids = Object.keys(a);
+  return ids.length === Object.keys(b).length && ids.every((id) => b[id] && b[id].updatedAt === a[id].updatedAt);
+}
+
 export const NIGHT = { from: 20, to: 8 }; // hours
 
 export function isNight(time) {
@@ -51,7 +57,8 @@ export class Store {
   constructor({ storage = null, now = () => Date.now() } = {}) {
     this.storage = storage;
     this.now = now;
-    this.onChange = () => {};
+    this.onChange = () => {}; // redraw
+    this.onWrite = () => {}; // changes made on this phone: [{ coll, id }]
     this.state = { members: {}, events: {}, tasks: {} };
     const raw = storage && storage.getItem(KEY);
     if (raw) this.state = { ...this.state, ...JSON.parse(raw) };
@@ -61,16 +68,31 @@ export class Store {
 
   put(coll, record) {
     this.state[coll][record.id] = { ...record, updatedAt: this.now() };
-    this.save();
+    this.save([{ coll, id: record.id }]);
     return this.state[coll][record.id];
+  }
+
+  /** Null when the record is gone, e.g. deleted on another phone. */
+  update(coll, id, changes) {
+    const record = this.state[coll][id];
+    return record ? this.put(coll, { ...record, ...changes }) : null;
   }
 
   remove(coll, id) {
     delete this.state[coll][id];
-    this.save();
+    this.save([{ coll, id }]);
   }
 
-  save() {
+  save(ops) {
+    if (this.storage) this.storage.setItem(KEY, JSON.stringify(this.state));
+    this.onWrite(ops);
+    this.onChange();
+  }
+
+  /** Data that came from the other phones: saved here, not reported back. */
+  replaceLocal(collections) {
+    if (Object.keys(collections).every((c) => sameRecords(this.state[c], collections[c]))) return;
+    Object.assign(this.state, collections);
     if (this.storage) this.storage.setItem(KEY, JSON.stringify(this.state));
     this.onChange();
   }
@@ -84,8 +106,9 @@ export class Store {
     if (!data || COLLECTIONS.some((c) => !data[c] || typeof data[c] !== 'object')) {
       throw new Error('הקובץ לא נראה כמו גיבוי של האפליקציה');
     }
+    const ops = COLLECTIONS.flatMap((coll) => [...new Set([...Object.keys(this.state[coll]), ...Object.keys(data[coll])])].map((id) => ({ coll, id })));
     this.state = Object.fromEntries(COLLECTIONS.map((c) => [c, data[c]]));
-    this.save();
+    this.save(ops);
   }
 
   // ---------- members ----------
@@ -105,17 +128,25 @@ export class Store {
 
   /** Changing the type (baby → toddler) keeps all the history. */
   updateMember(id, changes) {
-    return this.put('members', { ...this.state.members[id], ...changes });
+    return this.update('members', id, changes);
   }
 
   /** Removes the member with their log and tasks; tasks they were responsible for stay, unassigned. */
   removeMember(id) {
-    for (const e of Object.values(this.state.events)) if (e.memberId === id) delete this.state.events[e.id];
+    const ops = [{ coll: 'members', id }];
+    delete this.state.members[id];
+    for (const e of Object.values(this.state.events)) {
+      if (e.memberId !== id) continue;
+      delete this.state.events[e.id];
+      ops.push({ coll: 'events', id: e.id });
+    }
     for (const t of Object.values(this.state.tasks)) {
       if (t.area === id) delete this.state.tasks[t.id];
-      else if (t.assigneeId === id) t.assigneeId = null;
+      else if (t.assigneeId === id) this.state.tasks[t.id] = { ...t, assigneeId: null, updatedAt: this.now() };
+      else continue;
+      ops.push({ coll: 'tasks', id: t.id });
     }
-    this.remove('members', id);
+    this.save(ops);
   }
 
   // ---------- log ----------
@@ -127,8 +158,12 @@ export class Store {
       .sort((a, b) => b.start - a.start);
   }
 
+  allRunning(memberId) {
+    return this.events(memberId).filter((e) => ACTIONS[e.kind].mode === 'timer' && e.end === null);
+  }
+
   running(memberId) {
-    return this.events(memberId).find((e) => ACTIONS[e.kind].mode === 'timer' && e.end === null) || null;
+    return this.allRunning(memberId)[0] || null;
   }
 
   /** Only one timer runs per member: starting to nurse ends the sleep, and so on. */
@@ -138,8 +173,12 @@ export class Store {
   }
 
   stopTimer(memberId) {
-    const e = this.running(memberId);
-    return e ? this.put('events', { ...e, end: this.now() }) : null;
+    // Two phones without internet can each start one: the older ends where the newer began.
+    const [e, ...older] = this.allRunning(memberId);
+    if (!e) return null;
+    let end = e.start;
+    for (const o of older) { this.put('events', { ...o, end }); end = o.start; }
+    return this.put('events', { ...e, end: Math.max(e.start, this.now()) });
   }
 
   /** Same button starts and stops. */
@@ -156,6 +195,7 @@ export class Store {
 
   /** Fix a record by hand, e.g. when the timer was forgotten. */
   editEvent(id, changes) {
+    if (!this.state.events[id]) throw new Error('הרישום נמחק בטלפון אחר');
     const next = { ...this.state.events[id], ...changes };
     if (!Number.isFinite(next.start)) throw new Error('חסרה שעת התחלה');
     if (next.start > this.now() || (next.end !== null && next.end > this.now())) throw new Error('השעה עוד לא הגיעה');
@@ -183,27 +223,30 @@ export class Store {
 
   // ---------- tasks and appointments ----------
 
-  addTask({ area = HOME, kind = 'task', title, due = null, time = null, assigneeId = null, repeatDays = 0 }) {
+  addTask({ area = HOME, kind = 'task', title, due = null, time = null, assigneeId = null, repeatDays = 0 }, id = newId('t')) {
     if (!title || !title.trim()) throw new Error('חסר תיאור');
     if (kind === 'appointment' && !due) throw new Error('חסר תאריך');
     if (repeatDays && !due) throw new Error('למשימה חוזרת צריך תאריך');
     return this.put('tasks', {
-      id: newId('t'), area, kind, title: title.trim(), due: due || null, time: time || null,
+      id, area, kind, title: title.trim(), due: due || null, time: time || null,
       assigneeId: assigneeId || null, repeatDays: Number(repeatDays) || 0, doneAt: null, createdAt: this.now(),
     });
   }
 
   updateTask(id, changes) {
-    return this.put('tasks', { ...this.state.tasks[id], ...changes });
+    return this.update('tasks', id, changes);
   }
 
-  /** A repeating task gets its next occurrence, counted from the day it was done. */
+  /** A repeating task gets its next occurrence, counted from the day it was done (or was due, if done early). */
   completeTask(id) {
     const t = this.state.tasks[id];
     if (!t || t.doneAt) return null;
     this.put('tasks', { ...t, doneAt: this.now() });
     if (!t.repeatDays) return null;
-    return this.addTask({ ...t, due: addDays(dayOf(this.now()), t.repeatDays) });
+    const today = dayOf(this.now());
+    const due = addDays(t.due > today ? t.due : today, t.repeatDays);
+    // The id is fixed by the date, so two phones marking it done create one task, not two.
+    return this.addTask({ ...t, due }, `${t.id.split('_')[0]}_${due}`);
   }
 
   openTasks(filter = () => true) {
@@ -245,6 +288,7 @@ export class Store {
 
   togglePacked(id) {
     const t = this.state.tasks[id];
+    if (!t) return null;
     const day = bagDay(this.now());
     return this.updateTask(id, { packedFor: t.packedFor === day ? null : day });
   }
